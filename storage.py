@@ -24,7 +24,10 @@ class StorageManager:
 
     async def list_user_alerts(self, user_id):
         def _list():
-            response = self.supabase.table("alerts").select("*").eq("user_id", user_id).execute()
+            response = self.supabase.table("alerts").select("*").eq("user_id", user_id)\
+                .order("ticker", desc=False)\
+                .order("target_price", desc=False)\
+                .execute()
             return response.data
         return await asyncio.to_thread(_list)
 
