@@ -1,0 +1,282 @@
+import os
+import asyncio
+import logging
+import yfinance as yf
+from curl_cffi import requests as curl_requests
+import urllib3
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from dotenv import load_dotenv
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    CallbackQueryHandler,
+    ContextTypes,
+)
+from storage import StorageManager
+
+# Load environment variables
+load_dotenv()
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+ALLOWED_USER_ID = os.getenv("ALLOWED_USER_ID")
+
+# Enable logging
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+# Initialize Storage
+storage = StorageManager()
+
+class DummyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-type', 'text/plain')
+        self.end_headers()
+        self.wfile.write(b"Bot is running!")
+
+def run_dummy_server(port):
+    server = HTTPServer(('0.0.0.0', port), DummyHandler)
+    server.serve_forever()
+
+async def get_price(ticker_symbol: str) -> float:
+    """Fetch the current price of a ticker using yfinance. Runs in a separate thread to prevent blocking."""
+    def fetch():
+        session = curl_requests.Session(verify=False, impersonate="chrome")
+        ticker = yf.Ticker(ticker_symbol, session=session)
+        df = ticker.history(period="1d")
+        if df.empty:
+            return None
+        return float(df['Close'].iloc[-1])
+    
+    return await asyncio.to_thread(fetch)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send a message when the command /start is issued."""
+    user = update.effective_user
+    if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
+        logger.warning(f"Unauthorized access attempt by User ID: {user.id} (@{user.username})")
+        await update.message.reply_text(f"You are not authorized to use this bot. Your User ID is {user.id}.")
+        return
+
+    await update.message.reply_html(
+        rf"Hi {user.mention_html()}! I'm your Stock Alert Bot. Use /help to see all available commands."
+    )
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send a message when the command /help is issued."""
+    user = update.effective_user
+    if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
+        return
+
+    help_text = (
+        "🤖 **Available Commands:**\n\n"
+        "• `/add <ticker> <price> <above|below>` - Create a new price alert.\n"
+        "  *Example:* `/add AAPL 150 above`\n"
+        "• `/list` - View all your active alerts.\n"
+        "• `/delete` - Show an interactive menu to tap and delete alerts.\n"
+        "• `/help` - Show this message again."
+    )
+    await update.message.reply_markdown(help_text)
+
+async def add_alert(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Add a new stock alert."""
+    user = update.effective_user
+    if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
+        return
+
+    try:
+        # Args: /add <ticker> <price> <condition>
+        args = context.args
+        if len(args) != 3:
+            await update.message.reply_text("Usage: /add <ticker> <price> <above|below>\nExample: /add APC.DE 170 above")
+            return
+
+        ticker = args[0].upper()
+        target_price = float(args[1])
+        condition = args[2].lower()
+
+        if condition not in ["above", "below"]:
+            await update.message.reply_text("Condition must be either 'above' or 'below'.")
+            return
+
+        user_id = update.effective_user.id
+
+        # Verify ticker exists
+        msg = await update.message.reply_text(f"Checking ticker {ticker}...")
+        current_price = await get_price(ticker)
+        
+        if current_price is None:
+            await msg.edit_text(f"Could not fetch data for {ticker}. Please check the symbol.")
+            return
+
+        await storage.add_alert(user_id, ticker, target_price, condition)
+        await msg.edit_text(f"✅ Alert added! You will be notified when {ticker} goes {condition} {target_price}.\nCurrent price is {current_price:.2f}.")
+
+    except ValueError:
+        await update.message.reply_text("Invalid price format. Please use a number (e.g., 150.50).")
+    except Exception as e:
+        logger.error(f"Error adding alert: {e}")
+        await update.message.reply_text("An error occurred while adding the alert.")
+
+async def list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """List all active alerts for the user."""
+    user = update.effective_user
+    if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
+        return
+
+    user_id = user.id
+    alerts = await storage.list_user_alerts(user_id)
+
+    if not alerts:
+        await update.message.reply_text("You have no active alerts.")
+        return
+
+    text = "📊 **Your Active Alerts:**\n\n"
+    for alert in alerts:
+        text += f"• `{alert['ticker']}` {alert['condition']} {alert['target_price']}\n"
+
+    await update.message.reply_markdown(text)
+
+async def delete_alert_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show an inline keyboard to delete alerts."""
+    user = update.effective_user
+    if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
+        return
+
+    user_id = user.id
+    alerts = await storage.list_user_alerts(user_id)
+
+    if not alerts:
+        await update.message.reply_text("You have no active alerts to delete.")
+        return
+
+    keyboard = []
+    for alert in alerts:
+        button_text = f"❌ {alert['ticker']} {alert['condition']} {alert['target_price']}"
+        keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}")])
+
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    await update.message.reply_text("Tap an alert to delete it:", reply_markup=reply_markup)
+
+async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle inline keyboard button clicks."""
+    query = update.callback_query
+    await query.answer()
+
+    data = query.data
+    user_id = query.from_user.id
+
+    if ALLOWED_USER_ID and str(user_id) != str(ALLOWED_USER_ID):
+        return
+
+    if data.startswith("del_"):
+        alert_id = int(data.split("_")[1])
+        await storage.delete_alert(alert_id, user_id=user_id)
+        
+        # Refresh the list
+        alerts = await storage.list_user_alerts(user_id)
+        if not alerts:
+            await query.edit_message_text(text="All alerts have been deleted.")
+            return
+
+        keyboard = []
+        for alert in alerts:
+            button_text = f"❌ {alert['ticker']} {alert['condition']} {alert['target_price']}"
+            keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}")])
+
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        await query.edit_message_text(text="Alert deleted. Tap another to delete:", reply_markup=reply_markup)
+
+async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Background job to check prices for all active alerts."""
+    alerts = await storage.get_all_alerts()
+    if not alerts:
+        return
+
+    logger.info(f"Checking prices for {len(alerts)} alerts.")
+
+    for alert in alerts:
+        alert_id = alert['id']
+        user_id = alert['user_id']
+        ticker = alert['ticker']
+        target_price = alert['target_price']
+        condition = alert['condition']
+        fail_count = alert['fail_count']
+
+        try:
+            current_price = await get_price(ticker)
+            
+            if current_price is None:
+                raise ValueError("Price returned None")
+
+            # Reset fail count on success
+            if fail_count > 0:
+                await storage.update_fail_count(alert_id, 0)
+
+            condition_met = False
+            if condition == 'above' and current_price >= target_price:
+                condition_met = True
+            elif condition == 'below' and current_price <= target_price:
+                condition_met = True
+
+            if condition_met:
+                message = f"🚨 **PRICE ALERT** 🚨\n\n`{ticker}` is now **{current_price:.2f}**, which is {condition} your target of {target_price}!"
+                try:
+                    await context.bot.send_message(chat_id=user_id, text=message, parse_mode="Markdown")
+                    # Delete alert after triggering
+                    await storage.delete_alert(alert_id)
+                    logger.info(f"Alert {alert_id} triggered and deleted.")
+                except Exception as e:
+                    logger.error(f"Failed to send message to {user_id}: {e}")
+
+        except Exception as e:
+            logger.error(f"Failed to check price for {ticker}: {e}")
+            new_fail_count = fail_count + 1
+            await storage.update_fail_count(alert_id, new_fail_count)
+            
+            if new_fail_count == 3:
+                try:
+                    await context.bot.send_message(
+                        chat_id=user_id, 
+                        text=f"⚠️ Warning: Failed to fetch price data for `{ticker}` 3 times consecutively. The ticker might be invalid or Yahoo Finance might be blocking requests.",
+                        parse_mode="Markdown"
+                    )
+                except Exception as send_err:
+                    logger.error(f"Failed to send warning to {user_id}: {send_err}")
+
+def main() -> None:
+    """Start the bot."""
+    if not TELEGRAM_BOT_TOKEN:
+        logger.error("No TELEGRAM_BOT_TOKEN found in environment variables.")
+        return
+
+    # Create the Application
+    application = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+
+    # Add handlers
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("add", add_alert))
+    application.add_handler(CommandHandler("list", list_alerts))
+    application.add_handler(CommandHandler("delete", delete_alert_command))
+    application.add_handler(CallbackQueryHandler(button_callback))
+
+    # Add the background job to check prices every 5 minutes (300 seconds)
+    job_queue = application.job_queue
+    job_queue.run_repeating(check_prices_job, interval=300, first=10)
+
+    # Simple HTTP server to keep the bot alive on cloud platforms like Render
+    # Some platforms require a web server to bind to a port
+    port = int(os.environ.get("PORT", "8080"))
+    threading.Thread(target=run_dummy_server, args=(port,), daemon=True).start()
+    
+    # Run the bot
+    logger.info(f"Starting bot in polling mode... (Dummy web server running on port {port})")
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == "__main__":
+    main()
