@@ -73,14 +73,14 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     help_text = (
-        "🤖 **Available Commands:**\n\n"
+        "🤖 *Available Commands:*\n\n"
         "• `/add <ticker> <price> <above|below>` - Create a new price alert.\n"
         "  *Example:* `/add AAPL 150 above`\n"
-        "• `/list` - View all your active alerts.\n"
-        "• `/delete` - Show an interactive menu to tap and delete alerts.\n"
+        "• `/list` - View an interactive menu of your active alerts grouped by asset.\n"
+        "• `/delete` - Show an interactive menu to delete alerts grouped by asset.\n"
         "• `/help` - Show this message again."
     )
-    await update.message.reply_markdown(help_text)
+    await update.message.reply_text(help_text, parse_mode="Markdown")
 
 async def add_alert(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Add a new stock alert."""
@@ -128,18 +128,33 @@ async def list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
         return
 
-    user_id = user.id
-    alerts = await storage.list_user_alerts(user_id)
+    try:
+        user_id = user.id
+        alerts = await storage.list_user_alerts(user_id)
 
-    if not alerts:
-        await update.message.reply_text("You have no active alerts.")
-        return
+        if not alerts:
+            await update.message.reply_text("You have no active alerts.")
+            return
 
-    text = "📊 **Your Active Alerts:**\n\n"
-    for alert in alerts:
-        text += f"• `{alert['ticker']}` {alert['condition']} {alert['target_price']}\n"
+        # Group by unique tickers
+        tickers = sorted(list(set(a['ticker'] for a in alerts)))
+        
+        keyboard = []
+        row = []
+        for ticker in tickers:
+            row.append(InlineKeyboardButton(ticker, callback_data=f"list_asset_{ticker}"))
+            if len(row) == 2:
+                keyboard.append(row)
+                row = []
+        if row:
+            keyboard.append(row)
 
-    await update.message.reply_markdown(text)
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        await update.message.reply_text("📊 *Select an asset to view its active alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+            
+    except Exception as e:
+        logger.error(f"Error in list_alerts: {e}")
+        await update.message.reply_text(f"An error occurred: {e}")
 
 async def delete_alert_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show an inline keyboard to delete alerts."""
@@ -154,13 +169,21 @@ async def delete_alert_command(update: Update, context: ContextTypes.DEFAULT_TYP
         await update.message.reply_text("You have no active alerts to delete.")
         return
 
+    # Group by unique tickers
+    tickers = sorted(list(set(a['ticker'] for a in alerts)))
+    
     keyboard = []
-    for alert in alerts:
-        button_text = f"❌ {alert['ticker']} {alert['condition']} {alert['target_price']}"
-        keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}")])
+    row = []
+    for ticker in tickers:
+        row.append(InlineKeyboardButton(ticker, callback_data=f"del_asset_{ticker}"))
+        if len(row) == 2:
+            keyboard.append(row)
+            row = []
+    if row:
+        keyboard.append(row)
 
     reply_markup = InlineKeyboardMarkup(keyboard)
-    await update.message.reply_text("Tap an alert to delete it:", reply_markup=reply_markup)
+    await update.message.reply_text("🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle inline keyboard button clicks."""
@@ -173,23 +196,128 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if ALLOWED_USER_ID and str(user_id) != str(ALLOWED_USER_ID):
         return
 
-    if data.startswith("del_"):
-        alert_id = int(data.split("_")[1])
-        await storage.delete_alert(alert_id, user_id=user_id)
-        
-        # Refresh the list
-        alerts = await storage.list_user_alerts(user_id)
-        if not alerts:
-            await query.edit_message_text(text="All alerts have been deleted.")
-            return
+    try:
+        # Action: list_back
+        if data == "list_back":
+            alerts = await storage.list_user_alerts(user_id)
+            if not alerts:
+                await query.edit_message_text(text="You have no active alerts.")
+                return
+            tickers = sorted(list(set(a['ticker'] for a in alerts)))
+            keyboard = []
+            row = []
+            for ticker in tickers:
+                row.append(InlineKeyboardButton(ticker, callback_data=f"list_asset_{ticker}"))
+                if len(row) == 2:
+                    keyboard.append(row)
+                    row = []
+            if row:
+                keyboard.append(row)
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            await query.edit_message_text(text="📊 *Select an asset to view its active alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
 
-        keyboard = []
-        for alert in alerts:
-            button_text = f"❌ {alert['ticker']} {alert['condition']} {alert['target_price']}"
-            keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}")])
+        # Action: list_asset_<ticker>
+        elif data.startswith("list_asset_"):
+            ticker = data.replace("list_asset_", "")
+            alerts = await storage.list_user_alerts(user_id)
+            asset_alerts = [a for a in alerts if a['ticker'] == ticker]
+            
+            if not asset_alerts:
+                await query.edit_message_text(text=f"No active alerts found for {ticker}.")
+                return
+                
+            text = f"📊 *Active Alerts for {ticker}:*\n\n"
+            for alert in asset_alerts:
+                text += f"• `{alert['ticker']}` {alert['condition']} {alert['target_price']}\n"
+            
+            keyboard = [[InlineKeyboardButton("🔙 Back to Assets", callback_data="list_back")]]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            await query.edit_message_text(text=text, reply_markup=reply_markup, parse_mode="Markdown")
 
-        reply_markup = InlineKeyboardMarkup(keyboard)
-        await query.edit_message_text(text="Alert deleted. Tap another to delete:", reply_markup=reply_markup)
+        # Action: del_back
+        elif data == "del_back":
+            alerts = await storage.list_user_alerts(user_id)
+            if not alerts:
+                await query.edit_message_text(text="You have no active alerts to delete.")
+                return
+            tickers = sorted(list(set(a['ticker'] for a in alerts)))
+            keyboard = []
+            row = []
+            for ticker in tickers:
+                row.append(InlineKeyboardButton(ticker, callback_data=f"del_asset_{ticker}"))
+                if len(row) == 2:
+                    keyboard.append(row)
+                    row = []
+            if row:
+                keyboard.append(row)
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            await query.edit_message_text(text="🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+
+        # Action: del_asset_<ticker>
+        elif data.startswith("del_asset_"):
+            ticker = data.replace("del_asset_", "")
+            alerts = await storage.list_user_alerts(user_id)
+            asset_alerts = [a for a in alerts if a['ticker'] == ticker]
+            
+            if not asset_alerts:
+                await query.edit_message_text(text=f"No alerts to delete for {ticker}.")
+                return
+
+            keyboard = []
+            for alert in asset_alerts:
+                button_text = f"❌ {alert['condition']} {alert['target_price']}"
+                keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}_{ticker}")])
+            keyboard.append([InlineKeyboardButton("🔙 Back to Assets", callback_data="del_back")])
+            
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            await query.edit_message_text(text=f"🗑️ *Select an alert for {ticker} to delete:*", reply_markup=reply_markup, parse_mode="Markdown")
+
+        # Action: del_<id>_<ticker>
+        elif data.startswith("del_"):
+            parts = data.split("_")
+            alert_id = int(parts[1])
+            ticker = "_".join(parts[2:]) # Reconstruct ticker if it had underscores
+            
+            await storage.delete_alert(alert_id, user_id=user_id)
+            
+            # Refresh the list for this ticker
+            alerts = await storage.list_user_alerts(user_id)
+            asset_alerts = [a for a in alerts if a['ticker'] == ticker]
+            
+            if not asset_alerts:
+                if not alerts:
+                    await query.edit_message_text(text="All alerts have been deleted.")
+                    return
+                # Return to main asset menu
+                tickers = sorted(list(set(a['ticker'] for a in alerts)))
+                keyboard = []
+                row = []
+                for t in tickers:
+                    row.append(InlineKeyboardButton(t, callback_data=f"del_asset_{t}"))
+                    if len(row) == 2:
+                        keyboard.append(row)
+                        row = []
+                if row:
+                    keyboard.append(row)
+                reply_markup = InlineKeyboardMarkup(keyboard)
+                await query.edit_message_text(text="🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+                return
+
+            keyboard = []
+            for alert in asset_alerts:
+                button_text = f"❌ {alert['condition']} {alert['target_price']}"
+                keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}_{ticker}")])
+            keyboard.append([InlineKeyboardButton("🔙 Back to Assets", callback_data="del_back")])
+            
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            await query.edit_message_text(text=f"✅ Alert deleted.\n\n🗑️ *Select another alert for {ticker} to delete:*", reply_markup=reply_markup, parse_mode="Markdown")
+
+    except Exception as e:
+        logger.error(f"Error handling button callback: {e}")
+        try:
+            await query.edit_message_text(text="An error occurred while processing your request.")
+        except:
+            pass
 
 async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Background job to check prices for all active alerts."""
@@ -224,7 +352,7 @@ async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 condition_met = True
 
             if condition_met:
-                message = f"🚨 **PRICE ALERT** 🚨\n\n`{ticker}` is now **{current_price:.2f}**, which is {condition} your target of {target_price}!"
+                message = f"🚨 *PRICE ALERT* 🚨\n\n`{ticker}` is now *{current_price:.2f}*, which is {condition} your target of {target_price}!"
                 try:
                     await context.bot.send_message(chat_id=user_id, text=message, parse_mode="Markdown")
                     # Delete alert after triggering
