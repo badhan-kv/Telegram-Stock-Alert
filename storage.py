@@ -39,6 +39,11 @@ class StorageManager:
             query.execute()
         await asyncio.to_thread(_delete)
 
+    async def delete_alerts_by_ticker(self, ticker, user_id):
+        def _delete_by_ticker():
+            self.supabase.table("alerts").delete().eq("ticker", ticker).eq("user_id", user_id).execute()
+        await asyncio.to_thread(_delete_by_ticker)
+
     async def get_all_alerts(self):
         def _get_all():
             response = self.supabase.table("alerts").select("*").execute()

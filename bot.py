@@ -267,10 +267,38 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             for alert in asset_alerts:
                 button_text = f"❌ {alert['condition']} {alert['target_price']}"
                 keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}_{ticker}")])
+            
+            if len(asset_alerts) > 1:
+                keyboard.append([InlineKeyboardButton(f"🧨 Delete ALL {ticker} Alerts", callback_data=f"del_all_{ticker}")])
+                
             keyboard.append([InlineKeyboardButton("🔙 Back to Assets", callback_data="del_back")])
             
             reply_markup = InlineKeyboardMarkup(keyboard)
             await query.edit_message_text(text=f"🗑️ *Select an alert for {ticker} to delete:*", reply_markup=reply_markup, parse_mode="Markdown")
+
+        # Action: del_all_<ticker>
+        elif data.startswith("del_all_"):
+            ticker = data.replace("del_all_", "")
+            await storage.delete_alerts_by_ticker(ticker, user_id=user_id)
+            
+            # Return to main asset menu
+            alerts = await storage.list_user_alerts(user_id)
+            if not alerts:
+                await query.edit_message_text(text=f"✅ All {ticker} alerts deleted.\n\nYou have no active alerts left.")
+                return
+            
+            tickers = sorted(list(set(a['ticker'] for a in alerts)))
+            keyboard = []
+            row = []
+            for t in tickers:
+                row.append(InlineKeyboardButton(t, callback_data=f"del_asset_{t}"))
+                if len(row) == 2:
+                    keyboard.append(row)
+                    row = []
+            if row:
+                keyboard.append(row)
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            await query.edit_message_text(text=f"✅ All {ticker} alerts deleted.\n\n🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
 
         # Action: del_<id>_<ticker>
         elif data.startswith("del_"):
