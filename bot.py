@@ -54,6 +54,20 @@ async def get_price(ticker_symbol: str) -> float:
     
     return await asyncio.to_thread(fetch)
 
+async def get_ticker_info(ticker_symbol: str):
+    """Fetch the full name and current price of a ticker."""
+    def fetch():
+        session = curl_requests.Session(verify=False, impersonate="chrome")
+        ticker = yf.Ticker(ticker_symbol, session=session)
+        df = ticker.history(period="1d")
+        if df.empty:
+            return None, None
+        current_price = float(df['Close'].iloc[-1])
+        name = ticker.info.get('shortName', ticker.info.get('longName', ticker_symbol))
+        return name, current_price
+        
+    return await asyncio.to_thread(fetch)
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /start is issued."""
     user = update.effective_user
@@ -76,8 +90,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "🤖 *Available Commands:*\n\n"
         "• `/add <ticker> <price> <above|below>` - Create a new price alert.\n"
         "  *Example:* `/add AAPL 150 above`\n"
+        "• `/fetch <ticker>` - Get the full company name and current price of an asset.\n"
         "• `/list` - View an interactive menu of your active alerts grouped by asset.\n"
-        "• `/delete` - Show an interactive menu to delete alerts grouped by asset.\n"
+        "• `/delete` - Show an interactive menu to delete alerts. Includes a 'Delete All' option for specific assets.\n"
         "• `/help` - Show this message again."
     )
     await update.message.reply_text(help_text, parse_mode="Markdown")
@@ -121,6 +136,31 @@ async def add_alert(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception as e:
         logger.error(f"Error adding alert: {e}")
         await update.message.reply_text("An error occurred while adding the alert.")
+
+async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Fetch and display full name and price for a ticker."""
+    user = update.effective_user
+    if ALLOWED_USER_ID and str(user.id) != str(ALLOWED_USER_ID):
+        return
+
+    if len(context.args) != 1:
+        await update.message.reply_text("Usage: `/fetch <ticker>`\nExample: `/fetch AAPL`", parse_mode="Markdown")
+        return
+
+    ticker = context.args[0].upper()
+    msg = await update.message.reply_text(f"Fetching info for {ticker}...")
+
+    try:
+        name, price = await get_ticker_info(ticker)
+        if price is None:
+            await msg.edit_text(f"Could not fetch data for {ticker}. Please check the symbol.")
+            return
+            
+        text = f"📈 *{name}* (`{ticker}`)\nCurrent Price: *${price:.2f}*"
+        await msg.edit_text(text, parse_mode="Markdown")
+    except Exception as e:
+        logger.error(f"Error fetching ticker info: {e}")
+        await msg.edit_text("An error occurred while fetching the data.")
 
 async def list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """List all active alerts for the user."""
@@ -417,6 +457,7 @@ def main() -> None:
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("add", add_alert))
+    application.add_handler(CommandHandler("fetch", fetch_command))
     application.add_handler(CommandHandler("list", list_alerts))
     application.add_handler(CommandHandler("delete", delete_alert_command))
     application.add_handler(CallbackQueryHandler(button_callback))
