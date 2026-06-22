@@ -171,7 +171,7 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             
         # Escape markdown characters in name just in case it contains underscores or asterisks
         safe_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
-        text = f"📈 *{safe_name}* (`{ticker}`)\nCurrent Price: *${price:.2f}*"
+        text = f"📈 *{safe_name}* (`{ticker}`)\nCurrent Price: *{price:.2f}*"
         await msg.edit_text(text, parse_mode="Markdown")
     except Exception as e:
         logger.error(f"Error fetching ticker info: {e}")
