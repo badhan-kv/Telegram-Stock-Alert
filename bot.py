@@ -63,7 +63,20 @@ async def get_ticker_info(ticker_symbol: str):
         if df.empty:
             return None, None
         current_price = float(df['Close'].iloc[-1])
-        name = ticker.info.get('shortName', ticker.info.get('longName', ticker_symbol))
+        try:
+            # Use Yahoo's lightweight search API to avoid heavy rate limits
+            url = f"https://query2.finance.yahoo.com/v1/finance/search?q={ticker_symbol}"
+            response = session.get(url)
+            data = response.json()
+            quotes = data.get('quotes', [])
+            if quotes and 'shortname' in quotes[0]:
+                name = quotes[0]['shortname']
+            elif quotes and 'longname' in quotes[0]:
+                name = quotes[0]['longname']
+            else:
+                name = ticker_symbol
+        except Exception:
+            name = ticker_symbol
         return name, current_price
         
     return await asyncio.to_thread(fetch)
@@ -156,11 +169,16 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             await msg.edit_text(f"Could not fetch data for {ticker}. Please check the symbol.")
             return
             
-        text = f"📈 *{name}* (`{ticker}`)\nCurrent Price: *${price:.2f}*"
+        # Escape markdown characters in name just in case it contains underscores or asterisks
+        safe_name = str(name).replace("_", "\\_").replace("*", "\\*").replace("`", "\\`").replace("[", "\\[")
+        text = f"📈 *{safe_name}* (`{ticker}`)\nCurrent Price: *${price:.2f}*"
         await msg.edit_text(text, parse_mode="Markdown")
     except Exception as e:
         logger.error(f"Error fetching ticker info: {e}")
-        await msg.edit_text("An error occurred while fetching the data.")
+        try:
+            await msg.edit_text(f"An error occurred: {e}")
+        except:
+            pass
 
 async def list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """List all active alerts for the user."""
