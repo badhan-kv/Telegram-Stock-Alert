@@ -24,11 +24,19 @@ class StorageManager:
 
     async def list_user_alerts(self, user_id):
         def _list():
-            response = self.supabase.table("alerts").select("*").eq("user_id", user_id)\
-                .order("ticker", desc=False)\
-                .order("target_price", desc=False)\
-                .execute()
-            return response.data
+            all_data = []
+            offset = 0
+            limit = 1000
+            while True:
+                response = self.supabase.table("alerts").select("*").eq("user_id", user_id)\
+                    .order("id").range(offset, offset + limit - 1).execute()
+                if not response.data:
+                    break
+                all_data.extend(response.data)
+                if len(response.data) < limit:
+                    break
+                offset += limit
+            return all_data
         return await asyncio.to_thread(_list)
 
     async def delete_alert(self, alert_id, user_id=None):
@@ -50,7 +58,7 @@ class StorageManager:
             offset = 0
             limit = 1000
             while True:
-                response = self.supabase.table("alerts").select("*").range(offset, offset + limit - 1).execute()
+                response = self.supabase.table("alerts").select("*").order("id").range(offset, offset + limit - 1).execute()
                 if not response.data:
                     break
                 all_data.extend(response.data)
