@@ -180,6 +180,63 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         except:
             pass
 
+def create_asset_keyboard(tickers, page=0, action_prefix="list"):
+    ITEMS_PER_PAGE = 20
+    total_pages = max(1, (len(tickers) + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE)
+    if page >= total_pages:
+        page = total_pages - 1
+        
+    current_tickers = tickers[page*ITEMS_PER_PAGE : (page+1)*ITEMS_PER_PAGE]
+    
+    keyboard = []
+    row = []
+    for ticker in current_tickers:
+        row.append(InlineKeyboardButton(ticker, callback_data=f"{action_prefix}_asset_{ticker}"))
+        if len(row) == 2:
+            keyboard.append(row)
+            row = []
+    if row:
+        keyboard.append(row)
+        
+    nav_row = []
+    if page > 0:
+        nav_row.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"{action_prefix}_page_{page-1}"))
+    if page < total_pages - 1:
+        nav_row.append(InlineKeyboardButton("Next ➡️", callback_data=f"{action_prefix}_page_{page+1}"))
+    if nav_row:
+        keyboard.append(nav_row)
+        
+    return InlineKeyboardMarkup(keyboard), page, total_pages
+
+def create_alerts_pagination(alerts_list, ticker, page=0, is_delete=False):
+    ITEMS_PER_PAGE = 30
+    total_pages = max(1, (len(alerts_list) + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE)
+    if page >= total_pages:
+        page = total_pages - 1
+        
+    current_alerts = alerts_list[page*ITEMS_PER_PAGE : (page+1)*ITEMS_PER_PAGE]
+    
+    keyboard = []
+    if is_delete:
+        for alert in current_alerts:
+            button_text = f"❌ {alert['condition']} {alert['target_price']}"
+            keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}_{ticker}_{page}")])
+            
+        if len(alerts_list) > 1 and page == 0:
+            keyboard.append([InlineKeyboardButton(f"🧨 Delete ALL {ticker} Alerts", callback_data=f"del_all_{ticker}")])
+            
+    prefix = "del" if is_delete else "list"
+    nav_row = []
+    if page > 0:
+        nav_row.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"{prefix}_alpage_{ticker}_{page-1}"))
+    if page < total_pages - 1:
+        nav_row.append(InlineKeyboardButton("Next ➡️", callback_data=f"{prefix}_alpage_{ticker}_{page+1}"))
+    if nav_row:
+        keyboard.append(nav_row)
+        
+    keyboard.append([InlineKeyboardButton("🔙 Back to Assets", callback_data=f"{prefix}_back")])
+    return InlineKeyboardMarkup(keyboard), page, total_pages, current_alerts
+
 async def list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """List all active alerts for the user."""
     user = update.effective_user
@@ -196,19 +253,10 @@ async def list_alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         # Group by unique tickers
         tickers = sorted(list(set(a['ticker'] for a in alerts)))
+        reply_markup, page, total_pages = create_asset_keyboard(tickers, page=0, action_prefix="list")
         
-        keyboard = []
-        row = []
-        for ticker in tickers:
-            row.append(InlineKeyboardButton(ticker, callback_data=f"list_asset_{ticker}"))
-            if len(row) == 2:
-                keyboard.append(row)
-                row = []
-        if row:
-            keyboard.append(row)
-
-        reply_markup = InlineKeyboardMarkup(keyboard)
-        await update.message.reply_text("📊 *Select an asset to view its active alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+        page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+        await update.message.reply_text(f"📊 *Select an asset to view its active alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
             
     except Exception as e:
         logger.error(f"Error in list_alerts: {e}")
@@ -229,19 +277,10 @@ async def delete_alert_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
     # Group by unique tickers
     tickers = sorted(list(set(a['ticker'] for a in alerts)))
+    reply_markup, page, total_pages = create_asset_keyboard(tickers, page=0, action_prefix="del")
     
-    keyboard = []
-    row = []
-    for ticker in tickers:
-        row.append(InlineKeyboardButton(ticker, callback_data=f"del_asset_{ticker}"))
-        if len(row) == 2:
-            keyboard.append(row)
-            row = []
-    if row:
-        keyboard.append(row)
-
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    await update.message.reply_text("🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+    page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+    await update.message.reply_text(f"🗑️ *Select an asset to manage its alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle inline keyboard button clicks."""
@@ -255,28 +294,39 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     try:
-        # Action: list_back
-        if data == "list_back":
+        # Action: list_page_<page>
+        if data.startswith("list_page_"):
+            page = int(data.replace("list_page_", ""))
             alerts = await storage.list_user_alerts(user_id)
             if not alerts:
                 await query.edit_message_text(text="You have no active alerts.")
                 return
             tickers = sorted(list(set(a['ticker'] for a in alerts)))
-            keyboard = []
-            row = []
-            for ticker in tickers:
-                row.append(InlineKeyboardButton(ticker, callback_data=f"list_asset_{ticker}"))
-                if len(row) == 2:
-                    keyboard.append(row)
-                    row = []
-            if row:
-                keyboard.append(row)
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            await query.edit_message_text(text="📊 *Select an asset to view its active alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+            reply_markup, page, total_pages = create_asset_keyboard(tickers, page=page, action_prefix="list")
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"📊 *Select an asset to view its active alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
-        # Action: list_asset_<ticker>
-        elif data.startswith("list_asset_"):
-            ticker = data.replace("list_asset_", "")
+        # Action: list_back
+        elif data == "list_back":
+            alerts = await storage.list_user_alerts(user_id)
+            if not alerts:
+                await query.edit_message_text(text="You have no active alerts.")
+                return
+            tickers = sorted(list(set(a['ticker'] for a in alerts)))
+            reply_markup, page, total_pages = create_asset_keyboard(tickers, page=0, action_prefix="list")
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"📊 *Select an asset to view its active alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
+
+        # Action: list_asset_<ticker> OR list_alpage_<ticker>_<page>
+        elif data.startswith("list_asset_") or data.startswith("list_alpage_"):
+            if data.startswith("list_asset_"):
+                ticker = data.replace("list_asset_", "")
+                page = 0
+            else:
+                parts = data.split("_")
+                ticker = parts[2]
+                page = int(parts[3])
+                
             alerts = await storage.list_user_alerts(user_id)
             asset_alerts = [a for a in alerts if a['ticker'] == ticker]
             
@@ -284,13 +334,25 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.edit_message_text(text=f"No active alerts found for {ticker}.")
                 return
                 
-            text = f"📊 *Active Alerts for {ticker}:*\n\n"
-            for alert in asset_alerts:
+            reply_markup, page, total_pages, current_alerts = create_alerts_pagination(asset_alerts, ticker, page, is_delete=False)
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            text = f"📊 *Active Alerts for {ticker}{page_text}:*\n\n"
+            for alert in current_alerts:
                 text += f"• `{alert['ticker']}` {alert['condition']} {alert['target_price']}\n"
             
-            keyboard = [[InlineKeyboardButton("🔙 Back to Assets", callback_data="list_back")]]
-            reply_markup = InlineKeyboardMarkup(keyboard)
             await query.edit_message_text(text=text, reply_markup=reply_markup, parse_mode="Markdown")
+
+        # Action: del_page_<page>
+        elif data.startswith("del_page_"):
+            page = int(data.replace("del_page_", ""))
+            alerts = await storage.list_user_alerts(user_id)
+            if not alerts:
+                await query.edit_message_text(text="You have no active alerts to delete.")
+                return
+            tickers = sorted(list(set(a['ticker'] for a in alerts)))
+            reply_markup, page, total_pages = create_asset_keyboard(tickers, page=page, action_prefix="del")
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"🗑️ *Select an asset to manage its alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
         # Action: del_back
         elif data == "del_back":
@@ -299,21 +361,20 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.edit_message_text(text="You have no active alerts to delete.")
                 return
             tickers = sorted(list(set(a['ticker'] for a in alerts)))
-            keyboard = []
-            row = []
-            for ticker in tickers:
-                row.append(InlineKeyboardButton(ticker, callback_data=f"del_asset_{ticker}"))
-                if len(row) == 2:
-                    keyboard.append(row)
-                    row = []
-            if row:
-                keyboard.append(row)
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            await query.edit_message_text(text="🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+            reply_markup, page, total_pages = create_asset_keyboard(tickers, page=0, action_prefix="del")
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"🗑️ *Select an asset to manage its alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
-        # Action: del_asset_<ticker>
-        elif data.startswith("del_asset_"):
-            ticker = data.replace("del_asset_", "")
+        # Action: del_asset_<ticker> OR del_alpage_<ticker>_<page>
+        elif data.startswith("del_asset_") or data.startswith("del_alpage_"):
+            if data.startswith("del_asset_"):
+                ticker = data.replace("del_asset_", "")
+                page = 0
+            else:
+                parts = data.split("_")
+                ticker = parts[2]
+                page = int(parts[3])
+                
             alerts = await storage.list_user_alerts(user_id)
             asset_alerts = [a for a in alerts if a['ticker'] == ticker]
             
@@ -321,18 +382,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.edit_message_text(text=f"No alerts to delete for {ticker}.")
                 return
 
-            keyboard = []
-            for alert in asset_alerts:
-                button_text = f"❌ {alert['condition']} {alert['target_price']}"
-                keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}_{ticker}")])
-            
-            if len(asset_alerts) > 1:
-                keyboard.append([InlineKeyboardButton(f"🧨 Delete ALL {ticker} Alerts", callback_data=f"del_all_{ticker}")])
-                
-            keyboard.append([InlineKeyboardButton("🔙 Back to Assets", callback_data="del_back")])
-            
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            await query.edit_message_text(text=f"🗑️ *Select an alert for {ticker} to delete:*", reply_markup=reply_markup, parse_mode="Markdown")
+            reply_markup, page, total_pages, current_alerts = create_alerts_pagination(asset_alerts, ticker, page, is_delete=True)
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"🗑️ *Select an alert for {ticker} to delete{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
         # Action: del_all_<ticker>
         elif data.startswith("del_all_"):
@@ -346,23 +398,16 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 return
             
             tickers = sorted(list(set(a['ticker'] for a in alerts)))
-            keyboard = []
-            row = []
-            for t in tickers:
-                row.append(InlineKeyboardButton(t, callback_data=f"del_asset_{t}"))
-                if len(row) == 2:
-                    keyboard.append(row)
-                    row = []
-            if row:
-                keyboard.append(row)
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            await query.edit_message_text(text=f"✅ All {ticker} alerts deleted.\n\n🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+            reply_markup, page, total_pages = create_asset_keyboard(tickers, page=0, action_prefix="del")
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"✅ All {ticker} alerts deleted.\n\n🗑️ *Select an asset to manage its alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
-        # Action: del_<id>_<ticker>
-        elif data.startswith("del_"):
+        # Action: del_<id>_<ticker>_<page>
+        elif data.startswith("del_") and len(data.split("_")) >= 4 and data.split("_")[1].isdigit():
             parts = data.split("_")
             alert_id = int(parts[1])
-            ticker = "_".join(parts[2:]) # Reconstruct ticker if it had underscores
+            ticker = parts[2]
+            page = int(parts[3])
             
             await storage.delete_alert(alert_id, user_id=user_id)
             
@@ -376,27 +421,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     return
                 # Return to main asset menu
                 tickers = sorted(list(set(a['ticker'] for a in alerts)))
-                keyboard = []
-                row = []
-                for t in tickers:
-                    row.append(InlineKeyboardButton(t, callback_data=f"del_asset_{t}"))
-                    if len(row) == 2:
-                        keyboard.append(row)
-                        row = []
-                if row:
-                    keyboard.append(row)
-                reply_markup = InlineKeyboardMarkup(keyboard)
-                await query.edit_message_text(text="🗑️ *Select an asset to manage its alerts:*", reply_markup=reply_markup, parse_mode="Markdown")
+                reply_markup, main_page, total_main_pages = create_asset_keyboard(tickers, page=0, action_prefix="del")
+                page_text = f" (Page {main_page+1}/{total_main_pages})" if total_main_pages > 1 else ""
+                await query.edit_message_text(text=f"🗑️ *Select an asset to manage its alerts{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
                 return
 
-            keyboard = []
-            for alert in asset_alerts:
-                button_text = f"❌ {alert['condition']} {alert['target_price']}"
-                keyboard.append([InlineKeyboardButton(button_text, callback_data=f"del_{alert['id']}_{ticker}")])
-            keyboard.append([InlineKeyboardButton("🔙 Back to Assets", callback_data="del_back")])
-            
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            await query.edit_message_text(text=f"✅ Alert deleted.\n\n🗑️ *Select another alert for {ticker} to delete:*", reply_markup=reply_markup, parse_mode="Markdown")
+            reply_markup, page, total_pages, current_alerts = create_alerts_pagination(asset_alerts, ticker, page, is_delete=True)
+            page_text = f" (Page {page+1}/{total_pages})" if total_pages > 1 else ""
+            await query.edit_message_text(text=f"✅ Alert deleted.\n\n🗑️ *Select another alert for {ticker} to delete{page_text}:*", reply_markup=reply_markup, parse_mode="Markdown")
 
     except Exception as e:
         logger.error(f"Error handling button callback: {e}")

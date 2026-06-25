@@ -46,8 +46,18 @@ class StorageManager:
 
     async def get_all_alerts(self):
         def _get_all():
-            response = self.supabase.table("alerts").select("*").execute()
-            return response.data
+            all_data = []
+            offset = 0
+            limit = 1000
+            while True:
+                response = self.supabase.table("alerts").select("*").range(offset, offset + limit - 1).execute()
+                if not response.data:
+                    break
+                all_data.extend(response.data)
+                if len(response.data) < limit:
+                    break
+                offset += limit
+            return all_data
         return await asyncio.to_thread(_get_all)
 
     async def update_fail_count(self, alert_id, fail_count):
