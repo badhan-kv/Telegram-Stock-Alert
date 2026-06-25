@@ -54,16 +54,20 @@ Since this bot is designed to be hosted for free on platforms that wipe their lo
 Once the bot is running, go to your new bot in Telegram and start using these commands:
 - `/start`: Check if the bot is working.
 - `/add <ticker> <price> <above|below>`: Add a new alert. E.g. `/add AAPL 150 above` or `/add APC.DE 170 below`
-- `/list`: See your active alerts.
-- `/delete`: Open a menu to tap and delete alerts.
+- `/fetch <ticker>`: Instantly fetch the full company name and current real-time price.
+- `/list`: Open an interactive menu grouping your alerts by asset.
+- `/delete`: Open an interactive menu to delete individual alerts or securely bulk-delete all alerts for a specific asset.
 
 ## Hosting for Free (24/7)
 
 Because we are now using **Supabase** for database storage, your alerts are safe no matter where you host the bot!
 
-### Option 1: Render / Railway (Recommended)
-You can deploy the bot as a background worker on Render or Railway. 
-- **Important**: To keep Render's free tier from going to sleep after 15 minutes of inactivity, you can configure a free pinging service like UptimeRobot to ping the bot. The bot currently uses polling, so to make it strictly 24/7 on Render without it sleeping, you may need to either bind a tiny web server to a port alongside the bot or just use their background worker (which sometimes resets but your alerts in Supabase will stay safe!).
+### Option 1: Render + GitHub Actions (Recommended 24/7 Setup)
+You can deploy the bot as a Web Service on Render. Since Render's free tier goes to sleep after 15 minutes of inactivity, and they have permanently blocked UptimeRobot, the best workaround is to use **GitHub Actions**.
+1. Deploy the code to a Render **Web Service**.
+2. Go to the `.github/workflows/keep_alive.yml` file in this repository.
+3. Update the `run: curl -s https://<your-render-url>.onrender.com > /dev/null` line to match your actual Render URL.
+4. GitHub Actions will now automatically ping your bot every 10 minutes, completely bypassing Render's sleep limits!
 
 ### Option 2: PythonAnywhere
 Upload your code, install dependencies, and run `python bot.py`. Note that PythonAnywhere free tier consoles might be closed periodically.
