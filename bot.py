@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+import datetime
 import yfinance as yf
 from curl_cffi import requests as curl_requests
 import urllib3
@@ -437,8 +438,33 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         except:
             pass
 
+def is_global_trading_week() -> bool:
+    """
+    Checks if the current UTC time falls within the global trading week:
+    Sunday 21:00 UTC (Tokyo/Australia opening) to Saturday 02:00 UTC (US post-market close).
+    """
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    day = now_utc.weekday()
+    hour = now_utc.hour
+    
+    # Sunday after 21:00 UTC
+    if day == 6 and hour >= 21:
+        return True
+    # Saturday before 02:00 UTC
+    if day == 5 and hour < 2:
+        return True
+    # Monday to Friday
+    if 0 <= day <= 4:
+        return True
+        
+    return False
+
 async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Background job to check prices for all active alerts."""
+    if not is_global_trading_week():
+        logger.info("Skipping background price check: global trading week is closed (weekend).")
+        return
+
     alerts = await storage.get_all_alerts()
     if not alerts:
         return
