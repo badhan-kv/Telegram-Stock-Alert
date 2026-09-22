@@ -1,0 +1,22 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+CHECKPOINT.md
+
+# Local dev notes / planning docs - not for public repo
+task.md
+walkthrough.md
+implementation_plan.md
+
+# Ad-hoc local test/debug scripts
+test_db.py
+test_db2.py
+test_db3.py
+
+# Local template + personal alert data
+alerts_template.csv
+stock alerts.csv
+stock alerts.xlsx

@@ -62,13 +62,16 @@ Once the bot is running, it will respond to the following commands in Telegram:
 
 Because the bot uses **Supabase** for database storage, alerts are safe regardless of where the bot is hosted.
 
-### Option 1: Render + GitHub Actions (Recommended 24/7 Setup)
-The bot can be deployed as a Web Service on Render. Since Render's free tier goes to sleep after 15 minutes of inactivity, and they have permanently blocked standard pinging services like UptimeRobot, the best workaround is to use a **GitHub Actions Cron Job**.
+### Option 1: Render + cron-job.org (Recommended 24/7 Setup)
+The bot can be deployed as a Web Service on Render. Since Render's free tier goes to sleep after 15 minutes of inactivity, and they have permanently blocked standard pinging services like UptimeRobot, a keep-alive ping is required.
 1. Deploy the repository to a Render **Web Service**.
 2. **Important**: Since the `.env` file is excluded from GitHub, the `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL`, and `SUPABASE_KEY` must be manually added as Environment Variables directly in the Render dashboard.
-3. Go to the `.github/workflows/keep_alive.yml` file in the repository.
-4. Update the `run: curl -s https://<your-render-url>.onrender.com > /dev/null` line to match the actual Render deployment URL.
-5. The GitHub Actions workflow uses a cron schedule (`*/10 * * * *`) to automatically ping the bot every 10 minutes, completely bypassing Render's sleep limits.
+3. Go to [console.cron-job.org](https://console.cron-job.org/) and create a free account.
+4. Create a new cronjob pointing at the Render deployment URL (e.g. `https://<your-render-url>.onrender.com`).
+5. Set the schedule to run **every 10 minutes** — a 5-minute margin under Render's 15-minute sleep timeout.
+6. Save and enable the cronjob.
+
+**Note:** This project previously used a GitHub Actions workflow (`.github/workflows/keep_alive.yml`) with a `*/10 * * * *` cron schedule for this. GitHub Actions scheduled workflows are only run on a "best effort" basis and can be delayed well past their scheduled time (sometimes by 10+ minutes) during periods of high platform load, which lets Render fall asleep anyway. cron-job.org's pings fire much more reliably, so it's the recommended method going forward; the GitHub Actions workflow is left in the repo but is no longer the primary keep-alive mechanism.
 
 ### Option 2: PythonAnywhere
 Upload the code, install dependencies, and run `python bot.py`. Note that PythonAnywhere free tier consoles might be closed periodically.
