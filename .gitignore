@@ -17,6 +17,7 @@ backups/
 task.md
 walkthrough.md
 implementation_plan.md
+DECISIONS.md
 
 # Ad-hoc local test/debug scripts
 test_db.py

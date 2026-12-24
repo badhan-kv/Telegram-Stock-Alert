@@ -1,6 +1,9 @@
 """Tests for CSV sync, duplicate protection and takeover. No network needed: python -m pytest test_sync.py"""
 import asyncio
+import logging
 import os
+import threading
+import urllib.request
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -228,3 +231,21 @@ def test_standby_takes_over_and_steps_back(wired):
         wired.store.age = age
         asyncio.run(bot.standby_job(ctx))
         assert updater.running is active and len(jobs) == int(active)
+
+
+def test_web_server_answers_head_and_get():
+    server = bot.HTTPServer(("127.0.0.1", 0), bot.DummyHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for method in ("HEAD", "GET"):
+            assert opener.open(urllib.request.Request(url, method=method), timeout=10).status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_request_urls_are_not_logged():
+    """The Telegram token is part of every request URL."""
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING

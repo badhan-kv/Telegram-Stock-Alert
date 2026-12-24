@@ -33,9 +33,12 @@ Build an asynchronous Python Telegram bot that allows a user to set, view, and d
 
 ---
 
-## Architecture & Code Standards for the Agent
+## Architecture & Code Standards
 
 * **Async/Await:** The entire script must utilize `async/await` syntax as required by the latest `python-telegram-bot` standards to ensure the bot remains responsive while fetching market data.
 * **Error Handling:** Implement `try/except` blocks around the `yfinance` API calls. If Yahoo Finance throttles the request or a ticker fails to load, the bot should gracefully log the error and skip to the next alert without crashing the background loop. But also send notification if this happens three times in a row for the same asset.
 * **State Management:** Do not store alerts in a simple memory dictionary (RAM). Implement a lightweight `StorageManager` class to handle reading and writing to a JSON file (or SQLite) so the state is preserved between deployments.
 * **Deployment Ready:** Provide the code structured to be easily deployed on a Linux cloud environment (like Render or PythonAnywhere). Generate a `requirements.txt` file and a `.env.example` file alongside the main `bot.py` script.
+
+## Change 2026-12-24
+Storage is Supabase, not the local JSON/SQLite file described above. Added: a home PC copy with a two-way synced `alerts.csv`, and a cloud copy that works only while the home copy is down. See `README.md` and `BACKLOG.md`.

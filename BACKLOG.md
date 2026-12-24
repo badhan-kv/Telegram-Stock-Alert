@@ -42,3 +42,20 @@ New approach:
 - Which copy is the main one? Answered 2026-12-24: the home PC.
 
 Stories 2, 3, 5 and 6 pass `test_sync.py`; not yet verified against the live services.
+
+## Added 2026-12-24
+
+Known traps and their guards: `docs/pitfalls.md`.
+
+- [ ] 7. Deploy. Code is pushed; the home copy is installed but not running.
+  - Run `supabase_setup.sql` (resume the project first if paused).
+  - Create `.env` on the home PC, deploy the latest commit on Render (the push did not deploy by itself; cause unknown), run `install_home.ps1`.
+  - Check `bot.log` and `alerts.csv`, then set `BOT_ROLE=standby` on Render.
+- [ ] 8. Live test: stop the home copy, confirm the wake job starts Render (check `net._http_response`), `/list` answers, and Render steps back afterwards. Then remove the cron-job.org job and `.github/workflows/keep_alive.yml`, and update README "Option 1".
+- [ ] 9. Home copy alive but unable to reach Telegram or Yahoo still reports a heartbeat, so the standby does not take over. Fix wanted: report only when both work (`home_job`).
+- [ ] 10. If only the home PC loses the database, both copies are active: repeated notifications and Telegram conflicts are possible.
+- [ ] 11. Price lookups from Render may be rate-limited by Yahoo (not verified). Check Render logs. Prices are also fetched one alert at a time; group by ticker.
+- [ ] 12. Certificate checking is off for price requests (`verify=False` in `bot.py`).
+- [ ] 13. `/delete` has no error message if the database is unreachable (`delete_alert_command`).
+- [ ] 14. Decide whether this backlog stays in the public repository.
+
