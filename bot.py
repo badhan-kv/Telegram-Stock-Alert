@@ -1,6 +1,7 @@
 import os
 import asyncio
 import logging
+import signal
 import datetime
 import yfinance as yf
 from curl_cffi import requests as curl_requests
@@ -17,26 +18,41 @@ from telegram.ext import (
     ContextTypes,
 )
 from storage import StorageManager
+from csv_sync import CsvAlerts
 
 # Load environment variables
 load_dotenv()
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 ALLOWED_USER_ID = os.getenv("ALLOWED_USER_ID")
 
+# standalone: a single copy (default). home: main copy with CSV sync.
+# standby: works only while the home copy has stopped reporting.
+ROLE = os.getenv("BOT_ROLE", "standalone").strip().lower()
+ALERTS_CSV = os.getenv("ALERTS_CSV", os.path.join(os.path.dirname(os.path.abspath(__file__)), "alerts.csv"))
+HOME_TIMEOUT = 300  # seconds without a heartbeat before the standby takes over
+
 # Enable logging
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
 )
+# Request URLs contain the bot token, so keep them out of the logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # Initialize Storage
 storage = StorageManager()
+csv_alerts = CsvAlerts(ALERTS_CSV)
+csv_lock = asyncio.Lock()
+offline_sent = set()  # alerts already sent while the database was unreachable
 
 class DummyHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def do_HEAD(self):
         self.send_response(200)
         self.send_header('Content-type', 'text/plain')
         self.end_headers()
+
+    def do_GET(self):
+        self.do_HEAD()
         self.wfile.write(b"Bot is running!")
 
 def run_dummy_server(port):
@@ -465,7 +481,14 @@ async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         logger.info("Skipping background price check: global trading week is closed (weekend).")
         return
 
-    alerts = await storage.get_all_alerts()
+    try:
+        alerts = await storage.get_all_alerts()
+    except Exception as e:
+        logger.error(f"Database unreachable: {e}")
+        if ROLE == "home":
+            await check_prices_offline(context)
+        return
+    offline_sent.clear()
     if not alerts:
         return
 
@@ -497,13 +520,15 @@ async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
 
             if condition_met:
                 message = f"🚨 *PRICE ALERT* 🚨\n\n`{ticker}` is now *{current_price:.2f}*, which is {condition} your target of {target_price}!"
+                # Remove first: only the copy that removed the alert sends it.
+                if not await storage.delete_alert(alert_id):
+                    continue
                 try:
                     await context.bot.send_message(chat_id=user_id, text=message, parse_mode="Markdown")
-                    # Delete alert after triggering
-                    await storage.delete_alert(alert_id)
                     logger.info(f"Alert {alert_id} triggered and deleted.")
                 except Exception as e:
                     logger.error(f"Failed to send message to {user_id}: {e}")
+                    await storage.restore_alert(alert)
 
         except Exception as e:
             logger.error(f"Failed to check price for {ticker}: {e}")
@@ -520,8 +545,93 @@ async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 except Exception as send_err:
                     logger.error(f"Failed to send warning to {user_id}: {send_err}")
 
+async def check_prices_offline(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Check the alerts in the CSV file while the database cannot be reached."""
+    async with csv_lock:
+        try:
+            rows = csv_alerts.read()[0] or []
+        except (ValueError, OSError) as e:
+            logger.error(f"Cannot read {ALERTS_CSV}: {e}")
+            return
+        for row in rows:
+            key = (row["id"], row["ticker"], row["target_price"], row["condition"])
+            if key in offline_sent:
+                continue
+            try:
+                price = await get_price(row["ticker"])
+                if price is None:
+                    continue
+                above = row["condition"] == "above"
+                if (price >= row["target_price"]) if above else (price <= row["target_price"]):
+                    await context.bot.send_message(
+                        chat_id=ALLOWED_USER_ID,
+                        text=f"🚨 PRICE ALERT 🚨\n\n{row['ticker']} is now {price:.2f}, which is {row['condition']} your target of {row['target_price']}!",
+                    )
+                    offline_sent.add(key)
+            except Exception as e:
+                logger.error(f"Offline check failed for {row['ticker']}: {e}")
+        if offline_sent:
+            # The removal is carried to the database by the next successful sync.
+            csv_alerts.remove(offline_sent)
+
+async def home_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Report that the home copy is alive and sync the CSV file."""
+    try:
+        await storage.beat()
+        async with csv_lock:
+            await csv_alerts.sync(storage, int(ALLOWED_USER_ID))
+    except Exception as e:
+        logger.error(f"Heartbeat or CSV sync failed: {e}")
+
+async def standby_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Take over when the home copy stops reporting, step back when it returns."""
+    application = context.application
+    try:
+        age = await storage.heartbeat_age()
+    except Exception as e:
+        logger.error(f"Cannot read heartbeat: {e}")
+        return
+    home_down = age is None or age > HOME_TIMEOUT
+    price_jobs = application.job_queue.get_jobs_by_name("check_prices")
+
+    if home_down and not application.updater.running:
+        logger.info("Home copy is not reporting: taking over.")
+        await application.updater.start_polling(allowed_updates=Update.ALL_TYPES)
+        if not price_jobs:
+            application.job_queue.run_repeating(check_prices_job, interval=300, first=5, name="check_prices")
+    elif not home_down and (application.updater.running or price_jobs):
+        logger.info("Home copy is back: standing by.")
+        for job in price_jobs:
+            job.schedule_removal()
+        if application.updater.running:
+            await application.updater.stop()
+
+async def run_standby(application: Application) -> None:
+    """Run without reading Telegram until standby_job decides to take over."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(signum, stop.set)
+        except NotImplementedError:  # Windows
+            pass
+    async with application:
+        await application.start()
+        try:
+            await stop.wait()
+        finally:
+            if application.updater.running:
+                await application.updater.stop()
+            await application.stop()
+
 def main() -> None:
     """Start the bot."""
+    if ROLE not in ("standalone", "home", "standby"):
+        logger.error(f"BOT_ROLE must be standalone, home or standby, not '{ROLE}'.")
+        return
+    if ROLE == "home" and not ALLOWED_USER_ID:
+        logger.error("BOT_ROLE=home needs ALLOWED_USER_ID.")
+        return
     if not TELEGRAM_BOT_TOKEN:
         logger.error("No TELEGRAM_BOT_TOKEN found in environment variables.")
         return
@@ -540,7 +650,12 @@ def main() -> None:
 
     # Add the background job to check prices every 5 minutes (300 seconds)
     job_queue = application.job_queue
-    job_queue.run_repeating(check_prices_job, interval=300, first=10)
+    if ROLE == "standby":
+        job_queue.run_repeating(standby_job, interval=30, first=1)
+    else:
+        job_queue.run_repeating(check_prices_job, interval=300, first=30, name="check_prices")
+    if ROLE == "home":
+        job_queue.run_repeating(home_job, interval=60, first=1)
 
     # Simple HTTP server to keep the bot alive on cloud platforms like Render
     # Some platforms require a web server to bind to a port
@@ -548,8 +663,11 @@ def main() -> None:
     threading.Thread(target=run_dummy_server, args=(port,), daemon=True).start()
     
     # Run the bot
-    logger.info(f"Starting bot in polling mode... (Dummy web server running on port {port})")
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
+    logger.info(f"Starting bot as {ROLE}... (web server on port {port})")
+    if ROLE == "standby":
+        asyncio.run(run_standby(application))
+    else:
+        application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
     main()

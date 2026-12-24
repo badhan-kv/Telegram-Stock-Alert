@@ -58,6 +58,32 @@ Once the bot is running, it will respond to the following commands in Telegram:
 - `/list`: Open an interactive menu grouping alerts by asset.
 - `/delete`: Open an interactive menu to delete individual alerts or securely bulk-delete all alerts for a specific asset.
 
+## Home PC with a cloud backup
+
+One copy runs on an always-on Windows PC, and a second one on Render works only while the PC is off. Both use the same Supabase table.
+
+1. Run `supabase_setup.sql` in the Supabase SQL Editor.
+2. On the home PC, clone the repository, create `.env` with `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` and `ALLOWED_USER_ID`, then run `install_home.ps1` in an administrator PowerShell.
+3. In the Render dashboard, add the environment variable `BOT_ROLE=standby`.
+4. Remove any other keep-alive ping (cron-job.org, GitHub Actions). Supabase calls Render only when the PC has stopped reporting.
+
+The takeover takes up to about 10 minutes.
+
+### Editing alerts in a CSV file
+
+The home copy keeps `alerts.csv` in step with the database, about once a minute:
+
+```csv
+id,ticker,target_price,condition
+12,AAPL,150.0,above
+,MSFT,300,below
+```
+
+- To add an alert, add a row and leave `id` empty.
+- To delete an alert, delete its row. To change one, edit its row and keep the `id`.
+- Close the file after saving. While a program such as Excel has it open, changes from Telegram cannot be written to it.
+- Earlier versions of the file are saved in `backups/`.
+
 ## Hosting for Free (24/7)
 
 Because the bot uses **Supabase** for database storage, alerts are safe regardless of where the bot is hosted.

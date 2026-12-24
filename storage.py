@@ -1,5 +1,6 @@
 import os
 import asyncio
+import datetime
 from supabase import create_client, Client
 
 class StorageManager:
@@ -44,8 +45,41 @@ class StorageManager:
             query = self.supabase.table("alerts").delete().eq("id", alert_id)
             if user_id is not None:
                 query = query.eq("user_id", user_id)
-            query.execute()
-        await asyncio.to_thread(_delete)
+            return query.execute().data
+        return await asyncio.to_thread(_delete)
+
+    async def restore_alert(self, alert):
+        """Put back an alert (with its old id) whose notification could not be sent."""
+        def _restore():
+            self.supabase.table("alerts").insert(alert).execute()
+        await asyncio.to_thread(_restore)
+
+    async def update_alert(self, alert_id, user_id, ticker, target_price, condition):
+        def _update():
+            self.supabase.table("alerts").update({
+                "ticker": ticker,
+                "target_price": target_price,
+                "condition": condition,
+                "fail_count": 0
+            }).eq("id", alert_id).eq("user_id", user_id).execute()
+        await asyncio.to_thread(_update)
+
+    async def beat(self):
+        """Record that the home copy is alive."""
+        def _beat():
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            self.supabase.table("heartbeat").upsert({"id": 1, "last_seen": now}).execute()
+        await asyncio.to_thread(_beat)
+
+    async def heartbeat_age(self):
+        """Seconds since the home copy last reported, or None if it never has."""
+        def _read():
+            data = self.supabase.table("heartbeat").select("last_seen").eq("id", 1).execute().data
+            if not data:
+                return None
+            last_seen = datetime.datetime.fromisoformat(data[0]["last_seen"])
+            return (datetime.datetime.now(datetime.timezone.utc) - last_seen).total_seconds()
+        return await asyncio.to_thread(_read)
 
     async def delete_alerts_by_ticker(self, ticker, user_id):
         def _delete_by_ticker():

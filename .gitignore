@@ -6,6 +6,13 @@ venv/
 env/
 CHECKPOINT.md
 
+# Home copy data
+alerts.csv
+alerts_state.json
+backups/
+*.log
+*.tmp
+
 # Local dev notes / planning docs - not for public repo
 task.md
 walkthrough.md
