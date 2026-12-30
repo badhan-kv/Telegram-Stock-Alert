@@ -47,7 +47,7 @@ Stories 2, 3, 5 and 6 pass `test_sync.py`; not yet verified against the live ser
 
 Known traps and their guards: `docs/pitfalls.md`.
 
-- [ ] 7. Deploy. Code is pushed; the home copy is installed but not running.
+- [x] 7. Deploy. Done 2026-12-30: home copy running, Render set to standby.
   - Run `supabase_setup.sql` (resume the project first if paused).
   - Create `.env` on the home PC, deploy the latest commit on Render (the push did not deploy by itself; cause unknown), run `install_home.ps1`.
   - Check `bot.log` and `alerts.csv`, then set `BOT_ROLE=standby` on Render.
