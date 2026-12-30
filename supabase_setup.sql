@@ -1,5 +1,6 @@
 -- Run once in the Supabase SQL Editor. Safe to run again.
 -- Replace the URL below if the Render address is different.
+-- If the editor offers to enable row level security, run without it.
 
 create table if not exists heartbeat (
     id int primary key,

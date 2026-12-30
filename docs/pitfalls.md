@@ -49,3 +49,8 @@ Every new regular read of the `alerts` table adds about 1.1 GB a month at a 5 mi
 | `new row violates row-level security policy for table "heartbeat"` | Row level security was on for the new table after running the setup script (likely the SQL Editor's offer to enable it) | `alter table heartbeat disable row level security;` | Error "Heartbeat failed" in `bot.log` |
 | A failing heartbeat also stopped the CSV sync | Both in one `try` | Separate error handling in `home_job` | `test_failing_heartbeat_does_not_block_sync` |
 | Restarting the task left the old bot running with old code | `Stop-ScheduledTask` ends the PowerShell wrapper but not its child processes | `run_home.ps1` ends leftover copies before starting | New "Starting bot" line in `bot.log` after a restart |
+
+| No editor window over SSH; `notepad .env` seemed to do nothing | An SSH session has no desktop | `tools/make_env.ps1` | README setup step 2 |
+| Setting `BOT_ROLE` could not be found in Render | "Environment" shows only inside a service; "Environment Groups" is something else | README setup step 3 | none |
+
+Status on 2026-12-30: the leftover-process clean-up in `run_home.ps1` has not yet been exercised with a real leftover process.

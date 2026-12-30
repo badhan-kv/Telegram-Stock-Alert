@@ -69,3 +69,10 @@ Story 3 previously synced every minute, and prices were requested once per alert
 2026-12-30 takeover test passed: home bot stopped 20:48:56 UTC, Render logged "taking over" at 20:55:34, price checks ran without failures. Home bot restarted 21:06:59 UTC with a single Telegram conflict at handover. Keep-alive workflow removed; the external ping job is disabled.
 
 - [ ] 15. Confirm the home bot starts by itself after a reboot of the home PC.
+
+### Update 2026-12-30 (end of day)
+
+- Story 1 as first written ("keep-alive ping working") is replaced by the home copy and the wake job (change entry of 2026-12-24). Still open from it: confirm `/list` answers and triggered alerts arrive in Telegram.
+- Story 11: no failed price checks on Render during the takeover (short window). If warnings appear: check every 10 or 15 minutes first, then add a fallback source used only when Yahoo fails. Alternating sources by day was considered and rejected. Alpaca covers US listings only.
+- Story 15: the user postponed the reboot check until the home PC is set up again after moving house (PC possibly offline for 10 to 15 days). The cloud copy covers until then.
+- [ ] 16. Telegram conflict errors at a handover are logged as full tracebacks ("No error handlers are registered"). Fix wanted: an error handler in `bot.py` that logs them in one line.

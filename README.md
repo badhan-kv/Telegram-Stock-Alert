@@ -62,12 +62,30 @@ Once the bot is running, it will respond to the following commands in Telegram:
 
 One copy runs on an always-on Windows PC, and a second one on Render works only while the PC is off. Both use the same Supabase table.
 
-1. Run `supabase_setup.sql` in the Supabase SQL Editor.
-2. On the home PC, clone the repository, create `.env` with `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` and `ALLOWED_USER_ID`, then run `install_home.ps1` in an administrator PowerShell.
-3. In the Render dashboard, add the environment variable `BOT_ROLE=standby`.
+1. Run `supabase_setup.sql` in the Supabase SQL Editor. If the editor offers to enable row level security, decline: it blocks the home copy's heartbeat.
+2. On the home PC, clone the repository, create `.env` with `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_KEY` and `ALLOWED_USER_ID`, then run `install_home.ps1` in an administrator PowerShell. Over SSH, create `.env` with `tools\make_env.ps1`, since no editor window can open.
+3. In the Render dashboard, open the service itself (under Projects), choose Environment, add the variable `BOT_ROLE` with the value `standby`, and save with "Save, rebuild, and deploy".
 4. Remove any other keep-alive ping (cron-job.org, GitHub Actions). Supabase calls Render only when the PC has stopped reporting.
 
 The takeover takes up to about 10 minutes.
+
+### Maintenance
+
+- Update the home copy: `git pull`, then `Stop-ScheduledTask StockAlertBot; Start-ScheduledTask StockAlertBot`, and check `bot.log` for a new "Starting bot" line.
+- Check the database and heartbeat: `.venv\Scripts\python.exe tools\db_status.py`
+- Repeat the takeover test: `tools/takeover_test.sh` (usage in the file).
+- Known traps: `docs/pitfalls.md`.
+
+### Adding many alerts directly in Supabase
+
+In the Table Editor, open `alerts` and import a CSV that holds only the new alerts:
+
+```csv
+user_id,ticker,target_price,condition
+123456789,AAPL,150,above
+```
+
+`user_id` is your Telegram user ID. Leave out `id`, which the database assigns. Write tickers in capitals and `above` or `below` in lowercase, since an import skips the app's checks. The file differs from `alerts.csv`, which has `id` and no `user_id` and must not be imported.
 
 ### Editing alerts in a CSV file
 
