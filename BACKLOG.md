@@ -63,3 +63,5 @@ Known traps and their guards: `docs/pitfalls.md`.
 ### Change 2026-12-30: load reduced before first start
 
 Story 3 previously synced every minute, and prices were requested once per alert (story 11). With 1046 alerts on 27 tickers the sync now runs on a CSV edit or every 5 minutes, and prices are requested once per ticker. Story 11 keeps only the check of Render logs for Yahoo blocking.
+
+2026-12-30: home copy installed and running, `alerts.csv` synced (story 4; start at boot not yet tested by a reboot). Remaining for story 7: turn off row level security on `heartbeat`, set `BOT_ROLE=standby` on Render.
