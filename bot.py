@@ -2,6 +2,7 @@ import os
 import asyncio
 import logging
 import signal
+import time
 import datetime
 import yfinance as yf
 from curl_cffi import requests as curl_requests
@@ -30,6 +31,7 @@ ALLOWED_USER_ID = os.getenv("ALLOWED_USER_ID")
 ROLE = os.getenv("BOT_ROLE", "standalone").strip().lower()
 ALERTS_CSV = os.getenv("ALERTS_CSV", os.path.join(os.path.dirname(os.path.abspath(__file__)), "alerts.csv"))
 HOME_TIMEOUT = 300  # seconds without a heartbeat before the standby takes over
+SYNC_INTERVAL = 290  # seconds between syncs while the CSV file is unchanged
 
 # Enable logging
 logging.basicConfig(
@@ -44,6 +46,7 @@ storage = StorageManager()
 csv_alerts = CsvAlerts(ALERTS_CSV)
 csv_lock = asyncio.Lock()
 offline_sent = set()  # alerts already sent while the database was unreachable
+last_sync, synced_mtime = 0.0, None
 
 class DummyHandler(BaseHTTPRequestHandler):
     def do_HEAD(self):
@@ -492,33 +495,38 @@ async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     if not alerts:
         return
 
-    logger.info(f"Checking prices for {len(alerts)} alerts.")
-
+    # One price request per ticker, however many alerts share it.
+    by_ticker = {}
     for alert in alerts:
-        alert_id = alert['id']
-        user_id = alert['user_id']
-        ticker = alert['ticker']
-        target_price = alert['target_price']
-        condition = alert['condition']
-        fail_count = alert['fail_count']
+        by_ticker.setdefault(alert['ticker'], []).append(alert)
+    logger.info(f"Checking prices for {len(alerts)} alerts on {len(by_ticker)} tickers.")
 
+    for ticker, ticker_alerts in by_ticker.items():
         try:
             current_price = await get_price(ticker)
-            
             if current_price is None:
                 raise ValueError("Price returned None")
+        except Exception as e:
+            logger.error(f"Failed to check price for {ticker}: {e}")
+            await record_failure(context, ticker, ticker_alerts)
+            continue
 
-            # Reset fail count on success
-            if fail_count > 0:
-                await storage.update_fail_count(alert_id, 0)
+        try:
+            # Reset fail counts on success
+            failed_before = [a['id'] for a in ticker_alerts if a['fail_count']]
+            if failed_before:
+                await storage.set_fail_count(failed_before, 0)
 
-            condition_met = False
-            if condition == 'above' and current_price >= target_price:
-                condition_met = True
-            elif condition == 'below' and current_price <= target_price:
-                condition_met = True
+            for alert in ticker_alerts:
+                alert_id = alert['id']
+                user_id = alert['user_id']
+                target_price = alert['target_price']
+                condition = alert['condition']
 
-            if condition_met:
+                above = condition == 'above'
+                if not ((current_price >= target_price) if above else (current_price <= target_price)):
+                    continue
+
                 message = f"🚨 *PRICE ALERT* 🚨\n\n`{ticker}` is now *{current_price:.2f}*, which is {condition} your target of {target_price}!"
                 # Remove first: only the copy that removed the alert sends it.
                 if not await storage.delete_alert(alert_id):
@@ -529,21 +537,33 @@ async def check_prices_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 except Exception as e:
                     logger.error(f"Failed to send message to {user_id}: {e}")
                     await storage.restore_alert(alert)
-
         except Exception as e:
-            logger.error(f"Failed to check price for {ticker}: {e}")
-            new_fail_count = fail_count + 1
-            await storage.update_fail_count(alert_id, new_fail_count)
-            
-            if new_fail_count == 3:
-                try:
-                    await context.bot.send_message(
-                        chat_id=user_id, 
-                        text=f"⚠️ Warning: Failed to fetch price data for `{ticker}` 3 times consecutively. The ticker might be invalid or Yahoo Finance might be blocking requests.",
-                        parse_mode="Markdown"
-                    )
-                except Exception as send_err:
-                    logger.error(f"Failed to send warning to {user_id}: {send_err}")
+            logger.error(f"Failed to process alerts for {ticker}: {e}")
+
+async def record_failure(context: ContextTypes.DEFAULT_TYPE, ticker: str, ticker_alerts: list) -> None:
+    """Count a failed price request and warn once per ticker after three in a row."""
+    counts = {}
+    for alert in ticker_alerts:
+        counts.setdefault((alert['fail_count'] or 0) + 1, []).append(alert)
+    try:
+        for count, group in counts.items():
+            await storage.set_fail_count([a['id'] for a in group], count)
+    except Exception as e:
+        logger.error(f"Failed to record the failure for {ticker}: {e}")
+        return
+
+    # A newly added alert starts at zero, so go by the longest-failing one.
+    if max(counts) != 3:
+        return
+    for user_id in {a['user_id'] for a in counts[3]}:
+        try:
+            await context.bot.send_message(
+                chat_id=user_id,
+                text=f"⚠️ Warning: Failed to fetch price data for `{ticker}` 3 times consecutively. The ticker might be invalid or Yahoo Finance might be blocking requests.",
+                parse_mode="Markdown"
+            )
+        except Exception as send_err:
+            logger.error(f"Failed to send warning to {user_id}: {send_err}")
 
 async def check_prices_offline(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Check the alerts in the CSV file while the database cannot be reached."""
@@ -553,12 +573,16 @@ async def check_prices_offline(context: ContextTypes.DEFAULT_TYPE) -> None:
         except (ValueError, OSError) as e:
             logger.error(f"Cannot read {ALERTS_CSV}: {e}")
             return
+        prices = {}
         for row in rows:
             key = (row["id"], row["ticker"], row["target_price"], row["condition"])
             if key in offline_sent:
                 continue
             try:
-                price = await get_price(row["ticker"])
+                if row["ticker"] not in prices:
+                    prices[row["ticker"]] = None
+                    prices[row["ticker"]] = await get_price(row["ticker"])
+                price = prices[row["ticker"]]
                 if price is None:
                     continue
                 above = row["condition"] == "above"
@@ -578,8 +602,16 @@ async def home_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Report that the home copy is alive and sync the CSV file."""
     try:
         await storage.beat()
+        # Reading the whole table every minute would exceed the free data transfer allowance,
+        # so sync at once only when the file was edited.
+        global last_sync, synced_mtime
+        mtime = os.path.getmtime(ALERTS_CSV) if os.path.exists(ALERTS_CSV) else None
+        if mtime == synced_mtime and time.monotonic() - last_sync < SYNC_INTERVAL:
+            return
         async with csv_lock:
-            await csv_alerts.sync(storage, int(ALLOWED_USER_ID))
+            if await csv_alerts.sync(storage, int(ALLOWED_USER_ID)):
+                last_sync = time.monotonic()
+                synced_mtime = os.path.getmtime(ALERTS_CSV)
     except Exception as e:
         logger.error(f"Heartbeat or CSV sync failed: {e}")
 

@@ -55,6 +55,13 @@ class FakeStorage:
     async def update_alert(self, alert_id, user_id, ticker, price, condition):
         self.rows[alert_id].update(ticker=ticker, target_price=price, condition=condition)
 
+    async def set_fail_count(self, alert_ids, fail_count):
+        for alert_id in alert_ids:
+            self.rows[alert_id]["fail_count"] = fail_count
+
+    async def beat(self):
+        self._check()
+
     async def heartbeat_age(self):
         return self.age
 
@@ -249,3 +256,34 @@ def test_web_server_answers_head_and_get():
 def test_request_urls_are_not_logged():
     """The Telegram token is part of every request URL."""
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_one_price_request_and_one_warning_per_ticker(wired):
+    for price in range(300, 350):
+        wired.add("AAPL", price)
+    wired.add("MSFT", 300)
+    ctx = context()
+    asyncio.run(bot.check_prices_job(ctx))
+    assert bot.get_price.await_count == 2
+
+    bot.get_price.return_value = None
+    for _ in range(4):
+        asyncio.run(bot.check_prices_job(ctx))
+    assert ctx.bot.send_message.await_count == 2  # one per ticker, not per alert
+    assert {r["fail_count"] for r in wired.store.rows.values()} == {4}
+
+
+def test_unchanged_file_is_not_synced_every_minute(wired, monkeypatch):
+    monkeypatch.setattr(bot, "ALERTS_CSV", wired.sheet.path)
+    monkeypatch.setattr(bot, "last_sync", 0.0)
+    monkeypatch.setattr(bot, "synced_mtime", None)
+    reads = AsyncMock(side_effect=wired.store.list_user_alerts)
+    wired.add("AAPL", 150)
+    wired.store.list_user_alerts = reads
+    for _ in range(3):
+        asyncio.run(bot.home_job(None))
+    assert reads.await_count == 1
+    os.utime(wired.sheet.path, (1, 1))
+    asyncio.run(bot.home_job(None))
+    assert reads.await_count == 2
+

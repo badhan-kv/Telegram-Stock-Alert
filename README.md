@@ -71,7 +71,7 @@ The takeover takes up to about 10 minutes.
 
 ### Editing alerts in a CSV file
 
-The home copy keeps `alerts.csv` in step with the database, about once a minute:
+The home copy keeps `alerts.csv` in step with the database, within about a minute of saving an edit, and every 5 minutes for changes made in Telegram:
 
 ```csv
 id,ticker,target_price,condition

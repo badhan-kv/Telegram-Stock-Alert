@@ -102,7 +102,10 @@ class StorageManager:
             return all_data
         return await asyncio.to_thread(_get_all)
 
-    async def update_fail_count(self, alert_id, fail_count):
+    async def set_fail_count(self, alert_ids, fail_count):
         def _update():
-            self.supabase.table("alerts").update({"fail_count": fail_count}).eq("id", alert_id).execute()
+            # In batches, to keep the request URL short.
+            for start in range(0, len(alert_ids), 200):
+                self.supabase.table("alerts").update({"fail_count": fail_count})\
+                    .in_("id", alert_ids[start:start + 200]).execute()
         await asyncio.to_thread(_update)

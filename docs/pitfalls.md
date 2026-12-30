@@ -32,3 +32,12 @@ Read before changing the bot (`bot.py`), the CSV sync (`csv_sync.py`), storage o
 
 ## Home PC
 - `python` on a fresh Windows install can be the Store alias; use `py -3` to create the environment (`install_home.ps1`).
+
+## Load (2026-12-30: 1046 alerts on 27 tickers, about 130 KB as JSON)
+
+| Risk | Cause | Fix and where | Guard |
+|---|---|---|---|
+| Yahoo rate limit, slow checks, a flood of warnings | One price request and one warning per alert | `check_prices_job` and the offline check request each ticker once; warning once per ticker | `test_one_price_request_and_one_warning_per_ticker` |
+| Supabase transfer allowance exceeded (5 GB a month on the free plan, [docs](https://supabase.com/docs/guides/platform/manage-your-usage/egress), read 2026-12-30) | Reading the whole table every minute is about 5.6 GB a month | `home_job` syncs on a file edit or every 5 minutes (`SYNC_INTERVAL`) | `test_unchanged_file_is_not_synced_every_minute` |
+
+Every new regular read of the `alerts` table adds about 1.1 GB a month at a 5 minute interval.
