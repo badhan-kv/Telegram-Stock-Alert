@@ -51,7 +51,7 @@ Known traps and their guards: `docs/pitfalls.md`.
   - Run `supabase_setup.sql` (resume the project first if paused).
   - Create `.env` on the home PC, deploy the latest commit on Render (the push did not deploy by itself; cause unknown), run `install_home.ps1`.
   - Check `bot.log` and `alerts.csv`, then set `BOT_ROLE=standby` on Render.
-- [ ] 8. Live test: stop the home copy, confirm the wake job starts Render (check `net._http_response`), `/list` answers, and Render steps back afterwards. Then remove the cron-job.org job and `.github/workflows/keep_alive.yml`, and update README "Option 1".
+- [x] 8. Live test: stop the home copy, confirm the wake job starts Render (check `net._http_response`), `/list` answers, and Render steps back afterwards. Then remove the cron-job.org job and `.github/workflows/keep_alive.yml`, and update README "Option 1".
 - [ ] 9. Home copy alive but unable to reach Telegram or Yahoo still reports a heartbeat, so the standby does not take over. Fix wanted: report only when both work (`home_job`).
 - [ ] 10. If only the home PC loses the database, both copies are active: repeated notifications and Telegram conflicts are possible.
 - [ ] 11. Price lookups from Render may be rate-limited by Yahoo (not verified). Check Render logs. Prices are also fetched one alert at a time; group by ticker.
@@ -65,3 +65,7 @@ Known traps and their guards: `docs/pitfalls.md`.
 Story 3 previously synced every minute, and prices were requested once per alert (story 11). With 1046 alerts on 27 tickers the sync now runs on a CSV edit or every 5 minutes, and prices are requested once per ticker. Story 11 keeps only the check of Render logs for Yahoo blocking.
 
 2026-12-30: home copy installed and running, `alerts.csv` synced (story 4; start at boot not yet tested by a reboot). Remaining for story 7: turn off row level security on `heartbeat`, set `BOT_ROLE=standby` on Render.
+
+2026-12-30 takeover test passed: home bot stopped 20:48:56 UTC, Render logged "taking over" at 20:55:34, price checks ran without failures. Home bot restarted 21:06:59 UTC with a single Telegram conflict at handover. Keep-alive workflow removed; the external ping job is disabled.
+
+- [ ] 15. Confirm the home bot starts by itself after a reboot of the home PC.

@@ -88,18 +88,8 @@ id,ticker,target_price,condition
 
 Because the bot uses **Supabase** for database storage, alerts are safe regardless of where the bot is hosted.
 
-### Option 1: Render + cron-job.org (Recommended 24/7 Setup)
-This applies to a single cloud copy. With a home PC as the main copy, see "Home PC with a cloud backup" above instead.
-
-The bot can be deployed as a Web Service on Render. Since Render's free tier goes to sleep after 15 minutes of inactivity, and they have permanently blocked standard pinging services like UptimeRobot, a keep-alive ping is required.
-1. Deploy the repository to a Render **Web Service**.
-2. **Important**: Since the `.env` file is excluded from GitHub, the `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL`, and `SUPABASE_KEY` must be manually added as Environment Variables directly in the Render dashboard.
-3. Go to [console.cron-job.org](https://console.cron-job.org/) and create a free account.
-4. Create a new cronjob pointing at the Render deployment URL (e.g. `https://<your-render-url>.onrender.com`).
-5. Set the schedule to run **every 10 minutes** — a 5-minute margin under Render's 15-minute sleep timeout.
-6. Save and enable the cronjob.
-
-**Note:** This project previously used a GitHub Actions workflow (`.github/workflows/keep_alive.yml`) with a `*/10 * * * *` cron schedule for this. GitHub Actions scheduled workflows are only run on a "best effort" basis and can be delayed well past their scheduled time (sometimes by 10+ minutes) during periods of high platform load, which lets Render fall asleep anyway. cron-job.org's pings fire much more reliably, so it's the recommended method going forward; the GitHub Actions workflow is left in the repo but is no longer the primary keep-alive mechanism.
+### Option 1: Render alone
+Deploy the repository as a Render **Web Service** and add `TELEGRAM_BOT_TOKEN`, `SUPABASE_URL` and `SUPABASE_KEY` as environment variables. The free service sleeps after 15 minutes without incoming requests, so a single cloud copy needs an external ping every 10 minutes (for example from cron-job.org). The setup with a home PC, described above, needs none.
 
 ### Option 2: PythonAnywhere
 Upload the code, install dependencies, and run `python bot.py`. Note that PythonAnywhere free tier consoles might be closed periodically.

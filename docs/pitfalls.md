@@ -6,11 +6,11 @@ Read before changing the bot (`bot.py`), the CSV sync (`csv_sync.py`), storage o
 
 | Symptom | Cause | Fix and where | Guard / status |
 |---|---|---|---|
-| Bot silently stops | Render free service sleeps after 15 min without inbound requests ([docs](https://render.com/docs/free), read 2026-12-24); Telegram polling is outbound and does not count | `supabase_setup.sql` wake job, `BOT_ROLE=standby` | Not yet live |
-| Keep-alive ping stops by itself | GitHub disables scheduled workflows in inactive repositories (seen: `disabled_inactivity`) | No reliance on GitHub Actions | Replaced by the wake job |
-| Ping may fail on a sleeping service | Wake-up took 44 s; cron-job.org limit is 30 s ([FAQ](https://cron-job.org/faq/), read 2026-12-24) | Wake job uses `timeout_milliseconds := 90000` | Wake-up by `pg_net` untested |
+| Bot silently stops | Render free service sleeps after 15 min without inbound requests ([docs](https://render.com/docs/free), read 2026-12-24); Telegram polling is outbound and does not count | `supabase_setup.sql` wake job, `BOT_ROLE=standby` | Takeover tested 2026-12-30 |
+| Keep-alive ping stops by itself | GitHub disables scheduled workflows in inactive repositories (seen: `disabled_inactivity`) | No reliance on GitHub Actions | Workflow removed 2026-12-30 |
+| Ping may fail on a sleeping service | Wake-up took 44 s; cron-job.org limit is 30 s ([FAQ](https://cron-job.org/faq/), read 2026-12-24) | Wake job uses `timeout_milliseconds := 90000` | Wake-up by `pg_net` tested 2026-12-30 |
 | Pingers using HEAD got 501 | Web server only handled GET | `DummyHandler.do_HEAD` in `bot.py` | `test_web_server_answers_head_and_get` |
-| Free Supabase project paused | 7 days of low activity ([docs](https://supabase.com/docs/guides/platform/free-project-pausing), read 2026-12-24) | Home heartbeat every minute | Not yet live |
+| Free Supabase project paused | 7 days of low activity ([docs](https://supabase.com/docs/guides/platform/free-project-pausing), read 2026-12-24) | Home heartbeat every minute | Live 2026-12-30 |
 
 ## Bot
 
