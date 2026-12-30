@@ -287,3 +287,12 @@ def test_unchanged_file_is_not_synced_every_minute(wired, monkeypatch):
     asyncio.run(bot.home_job(None))
     assert reads.await_count == 2
 
+
+def test_failing_heartbeat_does_not_block_sync(wired, monkeypatch):
+    monkeypatch.setattr(bot, "ALERTS_CSV", wired.sheet.path)
+    monkeypatch.setattr(bot, "synced_mtime", None)
+    monkeypatch.setattr(bot, "last_sync", 0.0)
+    wired.add("AAPL", 150)
+    wired.store.beat = AsyncMock(side_effect=PermissionError("row-level security"))
+    asyncio.run(bot.home_job(None))
+    assert wired.lines() == ["1,AAPL,150.0,above"]

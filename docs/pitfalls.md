@@ -41,3 +41,10 @@ Read before changing the bot (`bot.py`), the CSV sync (`csv_sync.py`), storage o
 | Supabase transfer allowance exceeded (5 GB a month on the free plan, [docs](https://supabase.com/docs/guides/platform/manage-your-usage/egress), read 2026-12-30) | Reading the whole table every minute is about 5.6 GB a month | `home_job` syncs on a file edit or every 5 minutes (`SYNC_INTERVAL`) | `test_unchanged_file_is_not_synced_every_minute` |
 
 Every new regular read of the `alerts` table adds about 1.1 GB a month at a 5 minute interval.
+
+## Setup (2026-12-30)
+
+| Symptom | Cause | Fix and where | Guard |
+|---|---|---|---|
+| `new row violates row-level security policy for table "heartbeat"` | Row level security was on for the new table after running the setup script (likely the SQL Editor's offer to enable it) | `alter table heartbeat disable row level security;` | Error "Heartbeat failed" in `bot.log` |
+| A failing heartbeat also stopped the CSV sync | Both in one `try` | Separate error handling in `home_job` | `test_failing_heartbeat_does_not_block_sync` |

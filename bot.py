@@ -602,6 +602,9 @@ async def home_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Report that the home copy is alive and sync the CSV file."""
     try:
         await storage.beat()
+    except Exception as e:
+        logger.error(f"Heartbeat failed: {e}")
+    try:
         # Reading the whole table every minute would exceed the free data transfer allowance,
         # so sync at once only when the file was edited.
         global last_sync, synced_mtime
@@ -613,7 +616,7 @@ async def home_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 last_sync = time.monotonic()
                 synced_mtime = os.path.getmtime(ALERTS_CSV)
     except Exception as e:
-        logger.error(f"Heartbeat or CSV sync failed: {e}")
+        logger.error(f"CSV sync failed: {e}")
 
 async def standby_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Take over when the home copy stops reporting, step back when it returns."""
