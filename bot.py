@@ -4,6 +4,7 @@ import logging
 import signal
 import time
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 import yfinance as yf
 from curl_cffi import requests as curl_requests
 import urllib3
@@ -48,6 +49,13 @@ csv_lock = asyncio.Lock()
 offline_sent = set()  # alerts already sent while the database was unreachable
 last_sync, synced_mtime = 0.0, None
 
+# One session on one thread, so the connection to Yahoo stays open between requests:
+# opening a new one sometimes times out.
+price_session = curl_requests.Session(verify=False, impersonate="chrome")
+price_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="price")
+# Raise the real reason of a failed request instead of returning an empty table.
+yf.config.debug.hide_exceptions = False
+
 class DummyHandler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.send_response(200)
@@ -62,31 +70,42 @@ def run_dummy_server(port):
     server = HTTPServer(('0.0.0.0', port), DummyHandler)
     server.serve_forever()
 
+def fetch_history(ticker_symbol: str):
+    """Today's price table, or None if two attempts both fail."""
+    for attempt in (1, 2):
+        try:
+            df = yf.Ticker(ticker_symbol, session=price_session).history(period="1d")
+            if not df.empty:
+                return df
+            reason = "no price data"
+        except Exception as e:
+            reason = str(e)
+        if attempt == 1:
+            logger.info(f"Retrying {ticker_symbol}: {reason}")
+    logger.warning(f"No price for {ticker_symbol} after 2 attempts: {reason}")
+    return None
+
 async def get_price(ticker_symbol: str) -> float:
     """Fetch the current price of a ticker using yfinance. Runs in a separate thread to prevent blocking."""
     def fetch():
-        session = curl_requests.Session(verify=False, impersonate="chrome")
-        ticker = yf.Ticker(ticker_symbol, session=session)
-        df = ticker.history(period="1d")
-        if df.empty:
+        df = fetch_history(ticker_symbol)
+        if df is None:
             return None
         return float(df['Close'].iloc[-1])
-    
-    return await asyncio.to_thread(fetch)
+
+    return await asyncio.get_running_loop().run_in_executor(price_thread, fetch)
 
 async def get_ticker_info(ticker_symbol: str):
     """Fetch the full name and current price of a ticker."""
     def fetch():
-        session = curl_requests.Session(verify=False, impersonate="chrome")
-        ticker = yf.Ticker(ticker_symbol, session=session)
-        df = ticker.history(period="1d")
-        if df.empty:
+        df = fetch_history(ticker_symbol)
+        if df is None:
             return None, None
         current_price = float(df['Close'].iloc[-1])
         try:
             # Use Yahoo's lightweight search API to avoid heavy rate limits
             url = f"https://query2.finance.yahoo.com/v1/finance/search?q={ticker_symbol}"
-            response = session.get(url)
+            response = price_session.get(url)
             data = response.json()
             quotes = data.get('quotes', [])
             if quotes and 'shortname' in quotes[0]:
@@ -98,8 +117,8 @@ async def get_ticker_info(ticker_symbol: str):
         except Exception:
             name = ticker_symbol
         return name, current_price
-        
-    return await asyncio.to_thread(fetch)
+
+    return await asyncio.get_running_loop().run_in_executor(price_thread, fetch)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /start is issued."""

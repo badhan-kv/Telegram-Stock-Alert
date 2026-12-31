@@ -7,6 +7,7 @@ import urllib.request
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pandas as pd
 import pytest
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
@@ -296,3 +297,42 @@ def test_failing_heartbeat_does_not_block_sync(wired, monkeypatch):
     wired.store.beat = AsyncMock(side_effect=PermissionError("row-level security"))
     asyncio.run(bot.home_job(None))
     assert wired.lines() == ["1,AAPL,150.0,above"]
+
+
+def yahoo(monkeypatch, *outcomes):
+    """Make each price request return or raise the next outcome; returns the sessions used."""
+    queue, sessions = list(outcomes), []
+
+    def ticker(symbol, session):
+        sessions.append(session)
+
+        def history(period):
+            outcome = queue.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return pd.DataFrame({"Close": outcome})
+
+        return SimpleNamespace(history=history)
+
+    monkeypatch.setattr(bot.yf, "Ticker", ticker)
+    return sessions
+
+
+@pytest.mark.parametrize("first", [TimeoutError("timed out"), []])
+def test_failed_price_request_is_retried_once(monkeypatch, first):
+    sessions = yahoo(monkeypatch, first, [12.5])
+    assert asyncio.run(bot.get_price("AAPL")) == 12.5
+    assert len(sessions) == 2
+
+
+def test_price_is_none_after_two_failures(monkeypatch, caplog):
+    sessions = yahoo(monkeypatch, TimeoutError("timed out"), TimeoutError("timed out"))
+    assert asyncio.run(bot.get_price("AAPL")) is None
+    assert len(sessions) == 2 and "timed out" in caplog.text
+
+
+def test_price_requests_share_one_session(monkeypatch):
+    sessions = yahoo(monkeypatch, [1.0], [2.0])
+    asyncio.run(bot.get_price("AAPL"))
+    asyncio.run(bot.get_price("MSFT"))
+    assert sessions[0] is sessions[1]
