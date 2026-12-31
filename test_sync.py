@@ -336,3 +336,8 @@ def test_price_requests_share_one_session(monkeypatch):
     asyncio.run(bot.get_price("AAPL"))
     asyncio.run(bot.get_price("MSFT"))
     assert sessions[0] is sessions[1]
+
+
+def test_price_errors_are_not_hidden():
+    """Hidden errors made connection timeouts look like delisted tickers."""
+    assert bot.yf.config.debug.hide_exceptions is False

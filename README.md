@@ -73,6 +73,9 @@ The takeover takes up to about 10 minutes.
 
 - Update the home copy: `git pull`, then `Stop-ScheduledTask StockAlertBot; Start-ScheduledTask StockAlertBot`, and check `bot.log` for a new "Starting bot" line.
 - Check the database and heartbeat: `.venv\Scripts\python.exe tools\db_status.py`
+- Count failed price requests in the log: `.venv\Scripts\python.exe tools\log_failures.py bot.log`
+- Run the price requests live: `.venv\Scripts\python.exe tools\price_check.py --rounds 2`
+- Find where price requests time out: `.venv\Scripts\python.exe tools\yahoo_timeouts.py trace` (or `curl`)
 - Repeat the takeover test: `tools/takeover_test.sh` (usage in the file).
 - Known traps: `docs/pitfalls.md`.
 

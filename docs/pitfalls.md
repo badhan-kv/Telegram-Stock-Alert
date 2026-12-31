@@ -19,7 +19,7 @@ Read before changing the bot (`bot.py`), the CSV sync (`csv_sync.py`), storage o
 | Telegram token written to logs | `httpx` logs request URLs at INFO | `httpx` logger set to WARNING in `bot.py` | `test_request_urls_are_not_logged` |
 | Same alert sent twice by two copies | Both read it before either deletes it | `delete_alert` returns the removed row; only that copy sends; `restore_alert` on send failure | `test_two_copies_send_one_message`, `test_failed_send_restores_alert` |
 | Conflict errors from Telegram | Two copies reading updates | Standby reads only while the heartbeat is stale | `test_standby_takes_over_and_steps_back` |
-| Warnings "Failed to fetch price data"; log said `possibly delisted; no price data found` | Connections to Yahoo sometimes time out after 10 s (seen 2026-12-31, why is unknown); yfinance hid the error behind that message | `bot.py`: one shared session on one thread, one retry, `hide_exceptions = False` so the log shows the real error | `test_failed_price_request_is_retried_once`, `test_price_requests_share_one_session` |
+| Warnings "Failed to fetch price data"; log said `possibly delisted; no price data found` | Connections to Yahoo sometimes time out after 10 s (seen 2026-12-31, why is unknown); yfinance hid the error behind that message | `bot.py`: one shared session on one thread, one retry, `hide_exceptions = False` so the log shows the real error | `test_failed_price_request_is_retried_once`, `test_price_requests_share_one_session`, `test_price_errors_are_not_hidden`; `yfinance>=1.9.0` in `requirements.txt`. Partly open: BACKLOG story 18 |
 
 ## CSV sync
 
@@ -32,6 +32,7 @@ Read before changing the bot (`bot.py`), the CSV sync (`csv_sync.py`), storage o
 | Spreadsheet writes `;` and decimal commas | Delimiter detected, commas converted | `test_semicolons_and_decimal_commas` |
 
 ## Home PC
+- Commands sent over SSH lose double quotes, so multi-part PowerShell fails to parse. Pipe the script instead (`ssh user@home-pc 'powershell -NoProfile -Command -' < script.ps1`), with a blank line after every multi-line block (a block without one printed nothing, 2026-12-31). Python: `ssh user@home-pc '.venv\Scripts\python.exe -' < script.py`.
 - `python` on a fresh Windows install can be the Store alias; use `py -3` to create the environment (`install_home.ps1`).
 
 ## Load (2026-12-30: 1046 alerts on 27 tickers, about 130 KB as JSON)
