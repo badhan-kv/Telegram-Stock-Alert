@@ -84,3 +84,10 @@ Story 3 previously synced every minute, and prices were requested once per alert
 
 - [ ] 18. The first price request of a check round still times out now and then: since the restart, 5 of 38 rounds needed a retry and in 2 the retry timed out too, always ETN, 10 s after the round started. Hypothesis, not tested: the connection kept from the previous round has gone dead during the 5 idle minutes. ETN also failed most often before the fix (24 of 304). Fix wanted (in `fetch_history`): find out with a test after a 5 minute pause, then for example retry on a new session, or retry a second time.
 - [ ] 19. Not confirmed: that the Render copy runs the new price code (it answers after the push; its log was not read) and behaves the same from there. Check the Render log for "Retrying" or "No price" lines after its next takeover.
+
+### Update 2027-01-02: home PC being switched off for the move
+
+- State shortly before, about 15:22 home time (14:22 UTC): task `StockAlertBot` Running, heartbeat 24 s old, 1041 alerts on 22 tickers, none with a failed check, price checks skipped (weekend). The cloud copy answered HTTP 200 after 32.6 s, as expected from a sleeping service.
+- Expected: the cloud copy takes over without any manual step. Not checked this time: the Supabase wake job itself (last seen working in the takeover test of 2026-12-30, about 7 minutes after the home bot stopped).
+- To confirm: about 15 minutes after the shutdown, send `/list` to the bot. Not yet reported (also relevant to story 19).
+- Once the PC is set up again (story 15): check that the bot started at boot, that the cloud copy stepped back and that `alerts.csv` synced.
